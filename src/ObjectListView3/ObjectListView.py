@@ -659,6 +659,9 @@ class ObjectListView(wx.ListCtrl):
         Remove all items and columns
         """
         wx.ListCtrl.ClearAll(self)
+        self.columns = []
+        self.checkStateColumn = None
+        self.sortColumnIndex = -1
         self.SetObjects(list())
 
     def CopyObjectsToClipboard(self, objects):
@@ -2382,7 +2385,8 @@ class AbstractVirtualObjectListView(ObjectListView):
         """
         # We can only refresh everything
         self.lastGetObjectIndex = -1
-        self.RefreshItems(0, max(0, self.GetItemCount() - 1))
+        if self.GetItemCount():
+            self.RefreshItems(0, self.GetItemCount() - 1)
         # self.Refresh()
 
     def RepopulateList(self):
