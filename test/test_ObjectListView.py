@@ -165,11 +165,18 @@ class TestObjectListView(wtc.WidgetTestCase):
             "Ian Janide")
 
     def testColumnResizing(self):
+        self.frame.SetSize(wx.Size(600, 400))
+        self.frame.Layout()
+        self.objectListView.SendSizeEvent()
+        wx.GetApp().Yield()
+
         widths = [
             self.objectListView.GetColumnWidth(i)
             for i in range(len(self.objectListView.columns))]
-        self.frame.SetSize(self.frame.GetSize() + (100, 100))
-        self.objectListView.Layout()
+        self.frame.SetSize(self.frame.GetSize() + wx.Size(100, 100))
+        self.frame.Layout()
+        self.objectListView.SendSizeEvent()
+        wx.GetApp().Yield()
 
         # The space filling columns should have increased in width, but the
         # others should be the same

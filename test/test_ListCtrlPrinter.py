@@ -21,6 +21,11 @@ class TestBlocks(unittest.TestCase):
 
 class TestTextBlock(wtc.WidgetTestCase):
 
+    def _expectedLineHeight(self, dc, font):
+        dc.SetFont(font)
+        _, height, _, externalLeading = dc.GetFullTextExtent("Wy")
+        return height + externalLeading
+
     def testCalculateHeightNoWrapping(self):
         engine = ReportEngine()
         engine.workBounds = [0, 0, 1000, 1000]
@@ -28,13 +33,15 @@ class TestTextBlock(wtc.WidgetTestCase):
 
         block = TextBlock(engine)
         fmt.Font = wx.FFont(12, wx.FONTFAMILY_DEFAULT, 0, "Arial")
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 19)
+        dc = wx.ScreenDC()
+        lineHeight = self._expectedLineHeight(dc, fmt.Font)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight)
 
         fmt.Padding = 10
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 39)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight + 20)
 
         fmt.Padding = (5, 10, 15, 20)
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 49)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight + 30)
 
     def testCalculateHeightWrapping(self):
         engine = ReportEngine()
@@ -43,13 +50,15 @@ class TestTextBlock(wtc.WidgetTestCase):
 
         block = TextBlock(engine)
         fmt.Font = wx.FFont(12, wx.FONTFAMILY_DEFAULT, 0, "Arial")
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 19)
+        dc = wx.ScreenDC()
+        lineHeight = self._expectedLineHeight(dc, fmt.Font)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight)
 
         fmt.Padding = 10
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 39)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight + 20)
 
         fmt.Padding = (5, 10, 15, 20)
-        self.assertEqual(block.CalculateHeight(wx.ScreenDC()), 49)
+        self.assertEqual(block.CalculateHeight(dc), lineHeight + 30)
 
 
 class TestListBlock(wtc.WidgetTestCase):

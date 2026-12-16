@@ -7,6 +7,18 @@ import os
 #---------------------------------------------------------------------------
 
 
+_app = None
+
+
+def _get_app():
+    global _app
+    if _app is None:
+        _app = wx.App()
+        _app.SetExitOnFrameDelete(False)
+        wx.Log.SetActiveTarget(wx.LogStderr())
+    return _app
+
+
 class WidgetTestCase(unittest.TestCase):
 
     """
@@ -17,21 +29,18 @@ class WidgetTestCase(unittest.TestCase):
     """
 
     def setUp(self):
-        self.app = wx.App()
-        wx.Log.SetActiveTarget(wx.LogStderr())
+        self.app = _get_app()
         self.frame = wx.Frame(None, title='WTC: ' + self.__class__.__name__)
         self.frame.Show()
 
     def tearDown(self):
-        def _cleanup():
-            for tlw in wx.GetTopLevelWindows():
-                if tlw:
-                    tlw.Destroy()
-            wx.WakeUpIdle()
-            # self.app.ExitMainLoop()
-        wx.CallLater(50, _cleanup)
+        self.app.ProcessPendingEvents()
+        for tlw in list(wx.GetTopLevelWindows()):
+            if tlw:
+                tlw.Destroy()
+        self.app.ProcessPendingEvents()
+        wx.CallAfter(self.app.ExitMainLoop)
         self.app.MainLoop()
-        del self.app
 
     # helper methods
 
