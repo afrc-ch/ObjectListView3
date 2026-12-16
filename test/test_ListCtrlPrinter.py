@@ -1,5 +1,5 @@
 import unittest
-import wtc
+from . import wtc
 import wx
 from datetime import datetime, date, time
 
