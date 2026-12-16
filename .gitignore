@@ -3,6 +3,6 @@ build/*
 *.pyc
 docs-build/
 dist/
-ObjectListView2.egg-info/
+ObjectListView3.egg-info/
 venv/*
 .idea/*
