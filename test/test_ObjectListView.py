@@ -694,5 +694,76 @@ class TestObjectListViewWithoutImageList(wtc.WidgetTestCase):
         )
 
 
+class TestObjectListViewHorizontalScroll(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super(TestObjectListViewHorizontalScroll, self).setUp()
+        self.frame.SetSize((200, 200))
+
+        panel = wx.Panel(self.frame, -1)
+        self.objectListView = ObjectListView(
+            panel,
+            -1,
+            style=wx.LC_REPORT | wx.SUNKEN_BORDER,
+        )
+        sizerPanel = wx.BoxSizer(wx.VERTICAL)
+        sizerPanel.Add(self.objectListView, 1, wx.EXPAND)
+        panel.SetSizer(sizerPanel)
+
+        sizerFrame = wx.BoxSizer(wx.VERTICAL)
+        sizerFrame.Add(panel, 1, wx.EXPAND)
+        self.frame.SetSizer(sizerFrame)
+
+        img_idx = self.objectListView.AddImages(wx.Bitmap(16, 16))
+        self.objectListView.SetColumns(
+            [
+                ColumnDefn("Name", "left", 150, "name"),
+                ColumnDefn("Sex", "left", 150, "sex"),
+                ColumnDefn(
+                    "",
+                    "left",
+                    100,
+                    lambda _obj: "",
+                    imageGetter=lambda _obj: img_idx,
+                ),
+            ]
+        )
+        self.objectListView.SetObjects(persons)
+        self.frame.Layout()
+        wx.Yield()
+
+    def _scroll_horizontally(self):
+        if wx.Platform == "__WXMSW__":
+            self.objectListView.ScrollList(150, 0)
+        else:
+            # Scrolls 10 15px scroll units, i.e. 150px
+            evt = wx.ScrollWinEvent(
+                wx.wxEVT_SCROLLWIN_THUMBTRACK, 10, wx.HORIZONTAL
+            )
+            self.objectListView.GetEventHandler().ProcessEvent(evt)
+        wx.Yield()
+
+    def testHitTestSubItemOnIconWhenScrolledHorizontally(self):
+        self._scroll_horizontally()
+        item_rect = self.objectListView.GetItemRect(0, wx.LIST_RECT_BOUNDS)
+        self.assertEqual(item_rect.x, -150)
+
+        col2_left = item_rect.x + 300
+        pt = wx.Point(col2_left + 8, _row_hit_test_y(item_rect))
+
+        self.assertEqual(
+            self.objectListView.HitTestSubItem(pt),
+            (0, wx.LIST_HITTEST_ONITEMICON, 2),
+        )
+
+    def testGetSubItemRectWhenScrolledHorizontally(self):
+        self._scroll_horizontally()
+        item_rect = self.objectListView.GetItemRect(0, wx.LIST_RECT_BOUNDS)
+        self.assertEqual(item_rect.x, -150)
+
+        actual = self.objectListView.GetSubItemRect(0, 2, wx.LIST_RECT_BOUNDS)
+        self.assertEqual(actual[0], item_rect.x + 300)
+
+
 if __name__ == '__main__':
     unittest.main()

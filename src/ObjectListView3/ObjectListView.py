@@ -1324,7 +1324,7 @@ class ObjectListView(wx.ListCtrl):
         rect = self.GetItemRect(rowIndex, wx.LIST_RECT_BOUNDS)
 
         if self.InReportView():
-            rect = [0 - self.GetScrollPos(wx.HORIZONTAL), rect.Y, 0, rect.Height]
+            rect = [rect.X, rect.Y, 0, rect.Height]
             for i in range(subItemIndex + 1):
                 rect[0] += rect[2]
                 rect[2] = self.GetColumnWidth(i)
@@ -1369,12 +1369,14 @@ class ObjectListView(wx.ListCtrl):
             return (rowIndex, wx.LIST_HITTEST_ONITEM, 0)
 
         # Find which subitem is hit
+        # GetScrollPos(wx.HORIZONTAL) returns scroll units (not pixels) on
+        # wxGenericListCtrl, so derive the pixel offset from the row rect.
         right = 0
-        scrolledX = self.GetScrollPos(wx.HORIZONTAL) + pt.x
+        scrolledX = pt.x - self.GetItemRect(rowIndex, wx.LIST_RECT_BOUNDS).X
         for i in range(self.GetColumnCount()):
             left = right
             right += self.GetColumnWidth(i)
-            if scrolledX < right:
+            if left <= scrolledX < right:
                 if (
                     self.smallImageList is not None
                     and (scrolledX - left) < self.smallImageList.GetSize(0)[0]
