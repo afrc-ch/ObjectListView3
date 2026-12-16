@@ -1,4 +1,4 @@
-import wtc
+from . import wtc
 import unittest
 import wx
 print(wx.VERSION_STRING)

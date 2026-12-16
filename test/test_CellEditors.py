@@ -1,4 +1,4 @@
-import wtc
+from . import wtc
 import unittest
 
 import sys

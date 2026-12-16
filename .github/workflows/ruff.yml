@@ -9,8 +9,8 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # Include `--output-format=github` to enable automatic inline annotations.
       - name: Run Ruff
-        run: uv run ruff check --output-format=github .
+        run: uv run --only-group dev ruff check --output-format=github .
         continue-on-error: false
       - name: Run Ruff format
-        run: uv run ruff format --check .
+        run: uv run --only-group dev ruff format --check .
         continue-on-error: false
