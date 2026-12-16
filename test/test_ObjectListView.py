@@ -612,6 +612,14 @@ class TestGroupObjectListView(TestObjectListView):
             return attr.GetBackgroundColour()
 
 
+def _row_hit_test_y(item_rect):
+    # Before wxPython 4.4.0 (wxWidgets 3.4.0), wxGenericListCtrl.HitTest
+    # expected y relative to the list body instead of including the header.
+    if wx.Platform != "__WXMSW__" and wx.VERSION < (4, 4):
+        return item_rect.height // 2
+    return item_rect.y + item_rect.height // 2
+
+
 class TestObjectListViewWithoutImageList(wtc.WidgetTestCase):
 
     def setUp(self):
@@ -638,7 +646,7 @@ class TestObjectListViewWithoutImageList(wtc.WidgetTestCase):
     def testHitTestSubItem(self):
         self.assertIsNone(self.objectListView.smallImageList)
         rect = self.objectListView.GetItemRect(0)
-        pt = wx.Point(rect.x + 2, rect.y + rect.height // 2)
+        pt = wx.Point(rect.x + 2, _row_hit_test_y(rect))
         self.assertEqual(
             self.objectListView.HitTestSubItem(pt),
             (0, wx.LIST_HITTEST_ONITEMLABEL, 0),
