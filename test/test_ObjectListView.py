@@ -1712,6 +1712,59 @@ class TestCellEditorInteractions(wtc.WidgetTestCase):
         self.assertEqual(self.finished, [(0, 0, True)])
         self.assertTrue(hasFocusInWindow(self.table))
 
+    def testTabFromComboBoxMovesToNextColumn(self):
+        editor = self.startEdit(1, wx.ComboBox)
+        self.assertTrue(editor.HasFlag(wx.TE_PROCESS_TAB))
+        self.assertTrue(editor.HasFlag(wx.WANTS_CHARS))
+        self.assertTrue(editor.SetStringSelection("Ben"))
+
+        self.sendKeyToEditor(editor, wx.WXK_TAB)
+        wx.Yield()
+
+        self.assertEqual(self.task.owner, "Ben")
+        self.assertEqual(self.finished, [(0, 1, False)])
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(self.table.cellBeingEdited, (0, 2))
+        self.assertIsInstance(self.table.cellEditor, LongEditor)
+        self.assertFalse(hasFocusInWindow(self.outside))
+
+    def testTabFromBooleanEditorMovesToNextColumn(self):
+        editor = self.startEdit(3, BooleanEditor)
+        self.assertTrue(editor.HasFlag(wx.WANTS_CHARS))
+        self.assertTrue(editor.SetStringSelection("True"))
+
+        self.sendKeyToEditor(editor, wx.WXK_TAB)
+        wx.Yield()
+
+        self.assertIs(self.task.done, True)
+        self.assertEqual(self.finished, [(0, 3, False)])
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(self.table.cellBeingEdited, (0, 4))
+        self.assertIsInstance(self.table.cellEditor, DateEditor)
+        self.assertFalse(hasFocusInWindow(self.outside))
+
+    def testTabNavigationKeyMovesBetweenColumns(self):
+        self.startEdit(1, wx.ComboBox)
+
+        forward = wx.NavigationKeyEvent()
+        forward.SetFromTab(True)
+        forward.SetDirection(True)
+        self.table.GetEventHandler().ProcessEvent(forward)
+        wx.Yield()
+
+        self.assertEqual(self.table.cellBeingEdited, (0, 2))
+        self.assertIsInstance(self.table.cellEditor, LongEditor)
+
+        backward = wx.NavigationKeyEvent()
+        backward.SetFromTab(True)
+        backward.SetDirection(False)
+        self.table.GetEventHandler().ProcessEvent(backward)
+        wx.Yield()
+
+        self.assertEqual(self.table.cellBeingEdited, (0, 1))
+        self.assertIsInstance(self.table.cellEditor, wx.ComboBox)
+        self.assertFalse(hasFocusInWindow(self.outside))
+
 
 class CompositeTextEditor(wx.Panel):
 

@@ -301,6 +301,7 @@ class ObjectListView(wx.ListCtrl):
         # NOTE: On Windows, ListCtrl's don't trigger EVT_LEFT_UP :(
 
         self.Bind(wx.EVT_CHAR, self._HandleChar)
+        self.Bind(wx.EVT_NAVIGATION_KEY, self._HandleNavigationKey)
         self.Bind(wx.EVT_LEFT_DOWN, self._HandleLeftDown)
         self.Bind(wx.EVT_LEFT_UP, self._HandleLeftClickOrDoubleClick)
         self.Bind(wx.EVT_LEFT_DCLICK, self._HandleLeftClickOrDoubleClick)
@@ -1835,6 +1836,12 @@ class ObjectListView(wx.ListCtrl):
             self.FinishCellEdit()
         elif self.cellEditor.GetRect() != bounds:
             self.cellEditor.SetSize(bounds)
+
+    def _HandleNavigationKey(self, evt):
+        if self.IsCellEditing() and evt.IsFromTab():
+            self._HandleTabKey(not evt.GetDirection())
+            return
+        evt.Skip()
 
     def _HandleTabKey(self, isShiftDown):
         """
