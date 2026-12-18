@@ -98,7 +98,6 @@ __date__ = "18 June 2008"
 import wx
 import datetime
 import itertools
-import locale
 import operator
 import time
 import unicodedata
@@ -106,6 +105,27 @@ import warnings
 
 from . import CellEditor
 from . import OLVEvent
+
+
+def _sort_by_key(items, get_value, ascending=True):
+    """Sort items in place by get_value(item), placing None first when ascending."""
+    non_none = []
+    none_items = []
+    for item in items:
+        value = get_value(item)
+        if value is None:
+            none_items.append(item)
+        else:
+            if isinstance(value, str):
+                value = value.lower()
+            non_none.append((value, item))
+
+    non_none.sort(key=operator.itemgetter(0), reverse=(not ascending))
+    sorted_non_none = [item for _, item in non_none]
+    if ascending:
+        items[:] = none_items + sorted_non_none
+    else:
+        items[:] = sorted_non_none + none_items
 
 
 class ObjectListView(wx.ListCtrl):
@@ -250,6 +270,9 @@ class ObjectListView(wx.ListCtrl):
         self.normalImageList = None
         self.cellEditor = None
         self.cellBeingEdited = None
+        self._editorFollowsCell = False
+        self._finishingFromFocusLoss = False
+        self._focusWatcher = None
         self.selectionBeforeCellEdit = []
         self.checkStateColumn = None
         self.handleStandardKeys = True
@@ -279,6 +302,7 @@ class ObjectListView(wx.ListCtrl):
         # NOTE: On Windows, ListCtrl's don't trigger EVT_LEFT_UP :(
 
         self.Bind(wx.EVT_CHAR, self._HandleChar)
+        self.Bind(wx.EVT_NAVIGATION_KEY, self._HandleNavigationKey)
         self.Bind(wx.EVT_LEFT_DOWN, self._HandleLeftDown)
         self.Bind(wx.EVT_LEFT_UP, self._HandleLeftClickOrDoubleClick)
         self.Bind(wx.EVT_LEFT_DCLICK, self._HandleLeftClickOrDoubleClick)
@@ -1284,19 +1308,21 @@ class ObjectListView(wx.ListCtrl):
         'column' can be None (which makes the list be unsorted), a ColumnDefn,
         or the index of the column desired
         """
-        if column is None:
-            self.sortColumnIndex = -1
-        elif isinstance(column, ColumnDefn):
-            try:
-                self.sortColumnIndex = self.columns.index(column)
-            except ValueError:
-                self.sortColumnIndex = -1
-        else:
-            self.sortColumnIndex = column
+        oldSortColumnIndex = self.sortColumnIndex
+        newSortColumnIndex = -1
+        if column is not None:
+            if isinstance(column, ColumnDefn):
+                try:
+                    newSortColumnIndex = self.columns.index(column)
+                except ValueError:
+                    pass
+            else:
+                newSortColumnIndex = column
         if resortNow:
-            self.SortBy(self.sortColumnIndex)
+            self.SortBy(newSortColumnIndex)
         else:
-            self._UpdateColumnSortIndicators()
+            self.sortColumnIndex = newSortColumnIndex
+            self._UpdateColumnSortIndicators(newSortColumnIndex, oldSortColumnIndex)
 
     def YieldSelectedObjects(self):
         """
@@ -1360,7 +1386,11 @@ class ObjectListView(wx.ListCtrl):
         (rowIndex, flags) = self.HitTest(pt)
 
         # Did the point hit any item?
-        if (flags & wx.LIST_HITTEST_ONITEM) == 0:
+        if (
+            rowIndex < 0
+            or rowIndex >= self.GetItemCount()
+            or (flags & wx.LIST_HITTEST_ONITEM) == 0
+        ):
             return (-1, 0, -1)
 
         # If it did hit an item and we are not in report mode, it must be the
@@ -1790,15 +1820,33 @@ class ObjectListView(wx.ListCtrl):
         """
         The ListView is being resized
         """
-        self._PossibleFinishCellEdit()
         evt.Skip()
         self._ResizeSpaceFillingColumns()
+        if self._editorFollowsCell and self.IsCellEditing():
+            # wxMSW can report the old column widths until the size event returns.
+            wx.CallAfter(self._RepositionCellEditor, self.cellEditor)
         # Make sure our empty msg is reasonably positioned
         sz = self.GetClientSize()
         self.stEmptyListMsg.SetSize(
             0, sz.GetHeight() // 3, sz.GetWidth(), sz.GetHeight()
         )
         # self.stEmptyListMsg.Wrap(sz.GetWidth())
+
+    def _RepositionCellEditor(self, editor):
+        if not self or self.cellEditor is not editor or not self.IsCellEditing():
+            return
+        row, column = self.cellBeingEdited
+        bounds = wx.Rect(*self.GetSubItemRect(row, column, wx.LIST_RECT_LABEL))
+        if not self.GetClientRect().Intersects(bounds):
+            self.FinishCellEdit()
+        elif self.cellEditor.GetRect() != bounds:
+            self.cellEditor.SetSize(bounds)
+
+    def _HandleNavigationKey(self, evt):
+        if self.IsCellEditing() and evt.IsFromTab():
+            self._HandleTabKey(not evt.GetDirection())
+            return
+        evt.Skip()
 
     def _HandleTabKey(self, isShiftDown):
         """
@@ -1888,29 +1936,17 @@ class ObjectListView(wx.ListCtrl):
         if not sortColumn:
             return
 
-        secondarySortColumn = None  # self.GetSecondarySortColumn()
+        indices = list(range(len(self.innerList)))
+        _sort_by_key(
+            indices,
+            lambda i: sortColumn.GetValue(self.innerList[i]),
+            self.sortAscending,
+        )
+        ranks = [0] * len(indices)
+        for rank, index in enumerate(indices):
+            ranks[index] = rank
 
-        def _singleObjectComparer(col, object1, object2):
-            value1 = col.GetValue(object1)
-            value2 = col.GetValue(object2)
-            try:
-                return locale.strcoll(value1.lower(), value2.lower())
-            except Exception:
-                # protect for unorderable types in Py3
-                if type(value1) is type(value2) and value2 is not None:
-                    return (value1 > value2) - (value1 < value2)
-                else:
-                    aS = str(value1)
-                    bS = str(value2)
-                    return (aS > bS) - (aS < bS)
-
-        def _objectComparer(object1, object2):
-            result = _singleObjectComparer(sortColumn, object1, object2)
-            if secondarySortColumn and result == 0:
-                result = _singleObjectComparer(secondarySortColumn, object1, object2)
-            return result
-
-        self.SortListItemsBy(_objectComparer)
+        self.SortItems(lambda key1, key2: ranks[key1] - ranks[key2])
 
     def SortListItemsBy(self, cmpFunc, ascending=None):
         """
@@ -1958,26 +1994,9 @@ class ObjectListView(wx.ListCtrl):
         if evt.IsVetoed() or evt.wasHandled:
             return
 
-        # When sorting large groups, this is called a lot. Make it efficent.
-        # It is more efficient (by about 30%) to try to call lower() and catch the
-        # exception than it is to test for the class
-        def _getSortValue(x):
-            primary = sortColumn.GetValue(x)
-            try:
-                primary = primary.lower()
-            except AttributeError:
-                pass
-            if secondarySortColumn:
-                secondary = secondarySortColumn.GetValue(x)
-                try:
-                    secondary = secondary.lower()
-                except AttributeError:
-                    pass
-                return (primary, secondary)
-            else:
-                return primary
-
-        modelObjects.sort(key=_getSortValue, reverse=(not self.sortAscending))
+        if secondarySortColumn:
+            _sort_by_key(modelObjects, secondarySortColumn.GetValue, self.sortAscending)
+        _sort_by_key(modelObjects, sortColumn.GetValue, self.sortAscending)
 
         # Sorting invalidates our object map
         self.objectToIndexMap = None
@@ -2101,6 +2120,8 @@ class ObjectListView(wx.ListCtrl):
         Begin an edit operation on the given cell.
         """
 
+        self._PossibleFinishCellEdit()
+
         # Collect the information we need for the StartingEditEvent
         modelObject = self.GetObjectAt(rowIndex)
         cellValue = self.GetValueAt(modelObject, subItemIndex)
@@ -2113,6 +2134,7 @@ class ObjectListView(wx.ListCtrl):
         if cellBounds is None:
             wx.Bell()
             return
+        defaultBounds = tuple(cellBounds)
 
         # Give the world the chance to veto the edit, or to change its
         # characteristics
@@ -2143,11 +2165,17 @@ class ObjectListView(wx.ListCtrl):
 
         # If the event handler hasn't already configured the editor, do it now.
         if evt.shouldConfigureEditor:
-            self.cellEditor.SetFocus()
             self.cellEditor.SetValue(evt.cellValue)
             self._ConfigureCellEditor(
                 self.cellEditor, evt.cellBounds, rowIndex, subItemIndex
             )
+            # Replacing or mutating cellBounds hands geometry ownership to the caller.
+            self._editorFollowsCell = (
+                evt.cellBounds is cellBounds and tuple(evt.cellBounds) == defaultBounds
+            )
+            self.cellEditor.Show()
+            self.cellEditor.Raise()
+            self.cellEditor.SetFocus()
 
         # Let the world know the cell editing has started
         evt = OLVEvent.CellEditStartedEvent(
@@ -2191,9 +2219,28 @@ class ObjectListView(wx.ListCtrl):
         if hasattr(self.cellEditor, "SelectAll"):
             self.cellEditor.SelectAll()
 
-        editor.Bind(wx.EVT_CHAR, self._Editor_OnChar)
-        editor.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
-        editor.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
+        for window in self._IterEditorWindows(editor):
+            window.Bind(wx.EVT_CHAR, self._Editor_OnChar)
+            window.Bind(wx.EVT_KEY_DOWN, self._Editor_OnKeyDown)
+            window.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
+            window.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
+
+        topLevel = wx.GetTopLevelParent(self)
+        if topLevel is not None:
+            self._focusWatcher = topLevel
+            topLevel.Bind(wx.EVT_CHILD_FOCUS, self._TopLevel_ChildFocus)
+
+    def _IterEditorWindows(self, editor):
+        yield editor
+        for child in editor.GetChildren():
+            yield from self._IterEditorWindows(child)
+
+    def _IsEditorWindow(self, window):
+        return (
+            window is not None
+            and self.cellEditor is not None
+            and self.cellEditor.IsDescendant(window)
+        )
 
     def _MakeDefaultCellEditor(self, rowIndex, subItemIndex, value):
         """
@@ -2231,16 +2278,49 @@ class ObjectListView(wx.ListCtrl):
         """
         A character has been pressed in a cell editor
         """
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            evt.Skip()
+            return
         self._HandleChar(evt)
+
+    def _Editor_OnKeyDown(self, evt):
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            evt.Skip()
+            return
+        if evt.GetKeyCode() in (wx.WXK_ESCAPE, wx.WXK_CANCEL) and self.IsCellEditing():
+            self.CancelCellEdit()
+            return
+        evt.Skip()
 
     def _Editor_KillFocus(self, evt):
         evt.Skip()
 
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            return
+
         # Some control trigger FocusLost events even when they still have focus
-        focusWindow = wx.Window.FindFocus()
-        # if focusWindow is not None and self.cellEditor != focusWindow:
-        if self.cellEditor != focusWindow:
-            self._PossibleFinishCellEdit()
+        focusWindow = evt.GetWindow()
+        if focusWindow is not None and not self._IsEditorWindow(focusWindow):
+            self._finishingFromFocusLoss = True
+            try:
+                self._PossibleFinishCellEdit()
+            finally:
+                self._finishingFromFocusLoss = False
+
+    def _TopLevel_ChildFocus(self, evt):
+        evt.Skip()
+        if not self or not self.IsCellEditing():
+            return
+        focusWindow = evt.GetWindow()
+        if focusWindow is not None and not self._IsEditorWindow(focusWindow):
+            self._finishingFromFocusLoss = True
+            try:
+                self._PossibleFinishCellEdit()
+            finally:
+                self._finishingFromFocusLoss = False
 
     def FinishCellEdit(self):
         """
@@ -2301,12 +2381,28 @@ class ObjectListView(wx.ListCtrl):
         """
         Cleanup after finishing a cell edit operation
         """
+        restoreFocus = not self._finishingFromFocusLoss
+        self._editorFollowsCell = False
+        if self._focusWatcher:
+            self._focusWatcher.Unbind(
+                wx.EVT_CHILD_FOCUS, handler=self._TopLevel_ChildFocus
+            )
+        self._focusWatcher = None
         self.SelectObjects(self.selectionBeforeCellEdit)
-        if self.cellEditor:
-            self.cellEditor.Hide()
-            self.cellEditor = None
+        editor = self.cellEditor
+        self.cellEditor = None
         self.cellBeingEdited = None
-        self.SetFocus()
+        if editor:
+            editor.Hide()
+            wx.CallAfter(self._DestroyCellEditor, editor, restoreFocus)
+        elif restoreFocus:
+            self.SetFocus()
+
+    def _DestroyCellEditor(self, editor, restoreFocus):
+        if editor:
+            editor.Destroy()
+        if restoreFocus and self and not self.IsCellEditing():
+            self.SetFocus()
 
 
 ########################################################################
@@ -2709,6 +2805,10 @@ class FastObjectListView(AbstractVirtualObjectListView):
         """
         selection = self.GetSelectedObjects()
         self._SortObjects()
+        self._BuildInnerList()
+        self.lastGetObjectIndex = -1
+        if self.GetItemCount() != len(self.innerList):
+            self.SetItemCount(len(self.innerList))
 
         self.SelectObjects(selection)
         self.RefreshObjects()
@@ -3405,13 +3505,8 @@ class GroupListView(FastObjectListView):
             return
 
         # Sorting event wasn't handled, so we do the default sorting
-        def _getLowerCaseKey(group):
-            try:
-                return group.key.lower()
-            except AttributeError:
-                return group.key
-
-        groups = sorted(groups, key=_getLowerCaseKey, reverse=(not ascending))
+        groups = list(groups)
+        _sort_by_key(groups, operator.attrgetter("key"), ascending)
         # update self.groups which is used e.g. in _SetGroups
         self.groups = groups
 

@@ -178,6 +178,7 @@ class BooleanEditor(wx.Choice):
 
     def __init__(self, *args, **kwargs):
         kwargs["choices"] = ["True", "False"]
+        kwargs["style"] = kwargs.get("style", 0) | wx.WANTS_CHARS
         wx.Choice.__init__(self, *args, **kwargs)
 
     def GetValue(self):
@@ -553,7 +554,13 @@ def MakeAutoCompleteComboBox(olv, columnIndex, maxObjectsToConsider=10000):
     cb = wx.ComboBox(
         olv,
         choices=list(options),
-        style=wx.CB_DROPDOWN | wx.CB_SORT | wx.TE_PROCESS_ENTER,
+        style=(
+            wx.CB_DROPDOWN
+            | wx.CB_SORT
+            | wx.TE_PROCESS_ENTER
+            | wx.TE_PROCESS_TAB
+            | wx.WANTS_CHARS
+        ),
     )
     AutoCompleteHelper(cb)
     return cb
