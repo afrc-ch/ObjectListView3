@@ -1284,19 +1284,21 @@ class ObjectListView(wx.ListCtrl):
         'column' can be None (which makes the list be unsorted), a ColumnDefn,
         or the index of the column desired
         """
-        if column is None:
-            self.sortColumnIndex = -1
-        elif isinstance(column, ColumnDefn):
-            try:
-                self.sortColumnIndex = self.columns.index(column)
-            except ValueError:
-                self.sortColumnIndex = -1
-        else:
-            self.sortColumnIndex = column
+        oldSortColumnIndex = self.sortColumnIndex
+        newSortColumnIndex = -1
+        if column is not None:
+            if isinstance(column, ColumnDefn):
+                try:
+                    newSortColumnIndex = self.columns.index(column)
+                except ValueError:
+                    pass
+            else:
+                newSortColumnIndex = column
         if resortNow:
-            self.SortBy(self.sortColumnIndex)
+            self.SortBy(newSortColumnIndex)
         else:
-            self._UpdateColumnSortIndicators()
+            self.sortColumnIndex = newSortColumnIndex
+            self._UpdateColumnSortIndicators(newSortColumnIndex, oldSortColumnIndex)
 
     def YieldSelectedObjects(self):
         """

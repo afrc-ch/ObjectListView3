@@ -1,5 +1,7 @@
 from . import wtc
+import contextlib
 import unittest
+import unittest.mock
 import wx
 print(wx.VERSION_STRING)
 import datetime
@@ -763,6 +765,114 @@ class TestObjectListViewHorizontalScroll(wtc.WidgetTestCase):
 
         actual = self.objectListView.GetSubItemRect(0, 2, wx.LIST_RECT_BOUNDS)
         self.assertEqual(actual[0], item_rect.x + 300)
+
+
+class TestFastObjectListViewSorting(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super(TestFastObjectListViewSorting, self).setUp()
+
+        panel = wx.Panel(self.frame, -1)
+        self.objectListView = FastObjectListView(
+            panel, -1, style=wx.LC_REPORT | wx.SUNKEN_BORDER
+        )
+        sizerPanel = wx.BoxSizer(wx.VERTICAL)
+        sizerPanel.Add(self.objectListView, 1, wx.ALL | wx.EXPAND, 4)
+        panel.SetSizer(sizerPanel)
+
+        sizerFrame = wx.BoxSizer(wx.VERTICAL)
+        sizerFrame.Add(panel, 1, wx.ALL | wx.EXPAND, 4)
+        self.frame.SetSizer(sizerFrame)
+
+        loadOLV(self.objectListView)
+        self.frame.SetSize(wx.Size(600, 400))
+        self.frame.Layout()
+
+    def testUpdateColumnSortIndicatorsRepaints(self):
+        header = next(
+            (
+                child
+                for child in self.objectListView.GetChildren()
+                if child.GetName() == "wxlistctrlcolumntitles"
+            ),
+            None,
+        )
+        if header is None:
+            self.skipTest("Platform uses a native non-wx header control")
+
+        painted = False
+
+        def onPaint(evt):
+            nonlocal painted
+            painted = True
+            evt.Skip()
+
+        def waitForPaint():
+            deadline = time.monotonic() + 1
+            while not painted and time.monotonic() < deadline:
+                wx.Yield()
+                if not painted:
+                    wx.MilliSleep(5)
+            self.assertTrue(painted, "Timed out waiting for a header paint")
+
+        self.objectListView.SortBy(0, ascending=True)
+        ascendingImage = self.objectListView.GetColumn(0).GetImage()
+        self.assertNotEqual(ascendingImage, -1)
+        header.Bind(wx.EVT_PAINT, onPaint)
+        header.Refresh()
+        waitForPaint()
+        wx.Yield()
+
+        painted = False
+        self.objectListView.SortBy(0, ascending=False)
+        descendingImage = self.objectListView.GetColumn(0).GetImage()
+        self.assertNotEqual(descendingImage, -1)
+        self.assertNotEqual(descendingImage, ascendingImage)
+        waitForPaint()
+
+    @contextlib.contextmanager
+    def captureColumnImages(self):
+        updates = []
+        original = self.objectListView.SetColumnImage
+
+        def record(col, image):
+            updates.append((col, image))
+            return original(col, image)
+
+        with unittest.mock.patch.object(
+            self.objectListView, "SetColumnImage", side_effect=record
+        ):
+            yield updates
+
+    def testSetSortColumnClearsPreviousIndicatorWithoutResorting(self):
+        upImage = self.objectListView.smallImageList.GetImageIndex(
+            ObjectListView.NAME_UP_IMAGE
+        )
+        self.objectListView.SortBy(0, ascending=True)
+
+        with self.captureColumnImages() as updates:
+            self.objectListView.SetSortColumn(1, resortNow=False)
+
+        self.assertEqual(updates, [(0, -1), (1, upImage)])
+
+    def testSetSortColumnClearsPreviousIndicatorWhenResorting(self):
+        upImage = self.objectListView.smallImageList.GetImageIndex(
+            ObjectListView.NAME_UP_IMAGE
+        )
+        self.objectListView.SortBy(0, ascending=True)
+
+        with self.captureColumnImages() as updates:
+            self.objectListView.SetSortColumn(1, resortNow=True)
+
+        self.assertEqual(updates, [(0, -1), (1, upImage)])
+
+    def testClearingSortColumnRemovesIndicator(self):
+        self.objectListView.SortBy(0, ascending=True)
+
+        with self.captureColumnImages() as updates:
+            self.objectListView.SetSortColumn(None, resortNow=False)
+
+        self.assertEqual(updates, [(0, -1)])
 
 
 if __name__ == '__main__':
