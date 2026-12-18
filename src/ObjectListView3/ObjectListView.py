@@ -272,6 +272,7 @@ class ObjectListView(wx.ListCtrl):
         self.cellBeingEdited = None
         self._editorFollowsCell = False
         self._finishingFromFocusLoss = False
+        self._focusWatcher = None
         self.selectionBeforeCellEdit = []
         self.checkStateColumn = None
         self.handleStandardKeys = True
@@ -2218,6 +2219,11 @@ class ObjectListView(wx.ListCtrl):
             window.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
             window.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
 
+        topLevel = wx.GetTopLevelParent(self)
+        if topLevel is not None:
+            self._focusWatcher = topLevel
+            topLevel.Bind(wx.EVT_CHILD_FOCUS, self._TopLevel_ChildFocus)
+
     def _IterEditorWindows(self, editor):
         yield editor
         for child in editor.GetChildren():
@@ -2298,6 +2304,18 @@ class ObjectListView(wx.ListCtrl):
             finally:
                 self._finishingFromFocusLoss = False
 
+    def _TopLevel_ChildFocus(self, evt):
+        evt.Skip()
+        if not self or not self.IsCellEditing():
+            return
+        focusWindow = evt.GetWindow()
+        if focusWindow is not None and not self._IsEditorWindow(focusWindow):
+            self._finishingFromFocusLoss = True
+            try:
+                self._PossibleFinishCellEdit()
+            finally:
+                self._finishingFromFocusLoss = False
+
     def FinishCellEdit(self):
         """
         Finish and commit an edit operation on the given cell.
@@ -2359,6 +2377,11 @@ class ObjectListView(wx.ListCtrl):
         """
         restoreFocus = not self._finishingFromFocusLoss
         self._editorFollowsCell = False
+        if self._focusWatcher:
+            self._focusWatcher.Unbind(
+                wx.EVT_CHILD_FOCUS, handler=self._TopLevel_ChildFocus
+            )
+        self._focusWatcher = None
         self.SelectObjects(self.selectionBeforeCellEdit)
         editor = self.cellEditor
         self.cellEditor = None

@@ -1606,6 +1606,9 @@ class TestCellEditorInteractions(wtc.WidgetTestCase):
     def testIntegerFocusTransfer(self):
         self.checkFocusTransfer(2, LongEditor, 42)
 
+    def testBooleanFocusTransfer(self):
+        self.checkFocusTransfer(3, BooleanEditor, True)
+
     def testDateFocusTransfer(self):
         self.checkFocusTransfer(4, DateEditor, datetime.date(2028, 2, 29))
 
