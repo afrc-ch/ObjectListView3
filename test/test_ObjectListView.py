@@ -1713,5 +1713,105 @@ class TestCellEditorInteractions(wtc.WidgetTestCase):
         self.assertTrue(hasFocusInWindow(self.table))
 
 
+class CompositeTextEditor(wx.Panel):
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.first = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER | wx.TE_PROCESS_TAB)
+        self.second = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER | wx.TE_PROCESS_TAB)
+        sizer = wx.BoxSizer(wx.HORIZONTAL)
+        sizer.Add(self.first, 1, wx.EXPAND)
+        sizer.Add(self.second, 1, wx.EXPAND)
+        self.SetSizer(sizer)
+
+    def SetValue(self, value):
+        first, _, second = (value or "").partition(" ")
+        self.first.SetValue(first)
+        self.second.SetValue(second)
+
+    def GetValue(self):
+        first = self.first.GetValue().strip()
+        second = self.second.GetValue().strip()
+        return f"{first} {second}".strip()
+
+    def SetFocus(self):
+        self.first.SetFocus()
+
+
+class TestCompositeCellEditor(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.table = FastObjectListView(
+            self.frame, style=wx.LC_REPORT,
+            cellEditMode=FastObjectListView.CELLEDIT_DOUBLECLICK,
+        )
+        self.outside = wx.TextCtrl(self.frame)
+        layout = wx.BoxSizer(wx.VERTICAL)
+        layout.Add(self.table, 1, wx.EXPAND)
+        layout.Add(self.outside, 0, wx.EXPAND)
+        self.frame.SetSizer(layout)
+        self.frame.SetSize((600, 300))
+        self.table.SetColumns([
+            ColumnDefn("Title", "left", 150, "title"),
+            ColumnDefn(
+                "Notes", "left", 220, "notes",
+                cellEditorCreator=lambda olv, row, col: CompositeTextEditor(olv),
+            ),
+        ])
+        self.task = SimpleNamespace(title="Book room", notes="Main hall")
+        self.table.SetObjects([self.task])
+        self.finished = []
+        self.table.Bind(EVT_CELL_EDIT_FINISHED, self.onFinished)
+        self.frame.Layout()
+        wx.Yield()
+
+    def onFinished(self, evt):
+        self.finished.append((evt.rowIndex, evt.subItemIndex, evt.userCancelled))
+        evt.Skip()
+
+    def testMovingFocusBetweenChildrenKeepsEditOpenAndOutsideCommits(self):
+        self.table.StartCellEdit(0, 1)
+        wx.Yield()
+        editor = self.table.cellEditor
+        self.assertIsInstance(editor, CompositeTextEditor)
+        self.assertTrue(hasFocusInWindow(editor.first))
+
+        editor.first.SetValue("Side")
+        editor.second.SetFocus()
+        wx.Yield()
+
+        self.assertTrue(hasFocusInWindow(editor.second))
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(self.finished, [])
+        self.assertEqual(self.task.notes, "Main hall")
+
+        editor.second.SetValue("wing")
+        self.outside.SetFocus()
+        wx.Yield()
+
+        self.assertTrue(hasFocusInWindow(self.outside))
+        self.assertFalse(self.table.IsCellEditing())
+        self.assertEqual(self.finished, [(0, 1, False)])
+        self.assertEqual(self.task.notes, "Side wing")
+
+    def testSwitchFromTextEditorToCompositeEditor(self):
+        self.table.StartCellEdit(0, 0)
+        wx.Yield()
+        firstEditor = self.table.cellEditor
+        self.assertIsInstance(firstEditor, wx.TextCtrl)
+        firstEditor.SetValue("Reserve room")
+
+        self.table.StartCellEdit(0, 1)
+        wx.Yield()
+        secondEditor = self.table.cellEditor
+
+        self.assertIsInstance(secondEditor, CompositeTextEditor)
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(self.task.title, "Reserve room")
+        self.assertEqual(self.finished, [(0, 0, False)])
+        self.assertTrue(hasFocusInWindow(secondEditor.first))
+
+
 if __name__ == '__main__':
     unittest.main()

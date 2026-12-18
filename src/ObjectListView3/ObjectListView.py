@@ -2205,9 +2205,22 @@ class ObjectListView(wx.ListCtrl):
         if hasattr(self.cellEditor, "SelectAll"):
             self.cellEditor.SelectAll()
 
-        editor.Bind(wx.EVT_CHAR, self._Editor_OnChar)
-        editor.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
-        editor.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
+        for window in self._IterEditorWindows(editor):
+            window.Bind(wx.EVT_CHAR, self._Editor_OnChar)
+            window.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
+            window.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
+
+    def _IterEditorWindows(self, editor):
+        yield editor
+        for child in editor.GetChildren():
+            yield from self._IterEditorWindows(child)
+
+    def _IsEditorWindow(self, window):
+        return (
+            window is not None
+            and self.cellEditor is not None
+            and self.cellEditor.IsDescendant(window)
+        )
 
     def _MakeDefaultCellEditor(self, rowIndex, subItemIndex, value):
         """
@@ -2245,14 +2258,22 @@ class ObjectListView(wx.ListCtrl):
         """
         A character has been pressed in a cell editor
         """
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            evt.Skip()
+            return
         self._HandleChar(evt)
 
     def _Editor_KillFocus(self, evt):
         evt.Skip()
 
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            return
+
         # Some control trigger FocusLost events even when they still have focus
         focusWindow = evt.GetWindow()
-        if focusWindow is not None and self.cellEditor != focusWindow:
+        if focusWindow is not None and not self._IsEditorWindow(focusWindow):
             self._finishingFromFocusLoss = True
             try:
                 self._PossibleFinishCellEdit()
