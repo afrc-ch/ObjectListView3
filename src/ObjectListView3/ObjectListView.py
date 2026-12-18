@@ -2711,6 +2711,10 @@ class FastObjectListView(AbstractVirtualObjectListView):
         """
         selection = self.GetSelectedObjects()
         self._SortObjects()
+        self._BuildInnerList()
+        self.lastGetObjectIndex = -1
+        if self.GetItemCount() != len(self.innerList):
+            self.SetItemCount(len(self.innerList))
 
         self.SelectObjects(selection)
         self.RefreshObjects()

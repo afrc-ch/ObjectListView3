@@ -767,6 +767,14 @@ class TestObjectListViewHorizontalScroll(wtc.WidgetTestCase):
         self.assertEqual(actual[0], item_rect.x + 300)
 
 
+class NullableItem:
+
+    def __init__(self, name, score=None, group=None):
+        self.name = name
+        self.score = score
+        self.group = group
+
+
 class TestFastObjectListViewSorting(wtc.WidgetTestCase):
 
     def setUp(self):
@@ -787,6 +795,81 @@ class TestFastObjectListViewSorting(wtc.WidgetTestCase):
         loadOLV(self.objectListView)
         self.frame.SetSize(wx.Size(600, 400))
         self.frame.Layout()
+
+    def testSortWhileFiltered(self):
+        self.objectListView.SetFilter(
+            Filter.Predicate(lambda p: p.sex == "Female")
+        )
+        self.objectListView.RepopulateList()
+        cindy = next(p for p in persons if p.name == "Cindy Dawn")
+        self.objectListView.SelectObject(cindy)
+
+        self.objectListView.SortBy(0, ascending=False)
+        descending = [
+            self.objectListView.GetObjectAt(i).name
+            for i in range(self.objectListView.GetItemCount())
+        ]
+        self.assertEqual(
+            descending, ["Zoe Meliko", "Ginger Hawk", "Cindy Dawn"]
+        )
+        self.assertEqual(self.objectListView.GetSelectedObject(), cindy)
+
+        self.objectListView.SortBy(0, ascending=True)
+        ascending = [
+            self.objectListView.GetObjectAt(i).name
+            for i in range(self.objectListView.GetItemCount())
+        ]
+        self.assertEqual(
+            ascending, ["Cindy Dawn", "Ginger Hawk", "Zoe Meliko"]
+        )
+        self.assertEqual(self.objectListView.GetSelectedObject(), cindy)
+
+    def testSortWithHeadFilterUpdatesVisibleItems(self):
+        self.objectListView.SetFilter(Filter.Head(2))
+        self.objectListView.RepopulateList()
+
+        self.objectListView.SortBy(0, ascending=False)
+        names = [
+            self.objectListView.GetObjectAt(i).name
+            for i in range(self.objectListView.GetItemCount())
+        ]
+        self.assertEqual(names, ["Zoe Meliko", "Ian Janide"])
+
+    def testSortInvalidatesGetObjectAtCacheBeforeSelection(self):
+        items = [NullableItem("Alpha"), NullableItem("Beta")]
+        self.objectListView.SetColumns(
+            [ColumnDefn("Name", "left", 120, "name")]
+        )
+        self.objectListView.SetObjects(items)
+        self.objectListView.SortBy(0, ascending=True)
+        self.objectListView.SelectObjects(items)
+
+        seen = []
+
+        def onSelected(evt):
+            seen.append(
+                (evt.GetIndex(), self.objectListView.GetObjectAt(evt.GetIndex()).name)
+            )
+            evt.Skip()
+
+        self.objectListView.Bind(wx.EVT_LIST_ITEM_SELECTED, onSelected)
+        self.objectListView.SortBy(0, ascending=False)
+
+        self.assertIn((1, "Alpha"), seen)
+
+    def testSortUpdatesItemCountWhenFilterLengthChanges(self):
+        import itertools
+
+        self.objectListView.SetFilter(
+            lambda objs: list(itertools.takewhile(lambda p: p.name.lower() < "g", objs))
+        )
+        self.objectListView.SortBy(0, ascending=True)
+        self.objectListView.RepopulateList()
+        self.assertGreater(self.objectListView.GetItemCount(), 0)
+
+        self.objectListView.SortBy(0, ascending=False)
+        self.assertEqual(self.objectListView.GetItemCount(), 0)
+        self.assertEqual(self.objectListView.GetFilteredObjects(), [])
 
     def testUpdateColumnSortIndicatorsRepaints(self):
         header = next(
