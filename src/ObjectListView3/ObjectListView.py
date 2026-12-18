@@ -270,6 +270,7 @@ class ObjectListView(wx.ListCtrl):
         self.normalImageList = None
         self.cellEditor = None
         self.cellBeingEdited = None
+        self._editorFollowsCell = False
         self.selectionBeforeCellEdit = []
         self.checkStateColumn = None
         self.handleStandardKeys = True
@@ -1812,15 +1813,27 @@ class ObjectListView(wx.ListCtrl):
         """
         The ListView is being resized
         """
-        self._PossibleFinishCellEdit()
         evt.Skip()
         self._ResizeSpaceFillingColumns()
+        if self._editorFollowsCell and self.IsCellEditing():
+            # wxMSW can report the old column widths until the size event returns.
+            wx.CallAfter(self._RepositionCellEditor, self.cellEditor)
         # Make sure our empty msg is reasonably positioned
         sz = self.GetClientSize()
         self.stEmptyListMsg.SetSize(
             0, sz.GetHeight() // 3, sz.GetWidth(), sz.GetHeight()
         )
         # self.stEmptyListMsg.Wrap(sz.GetWidth())
+
+    def _RepositionCellEditor(self, editor):
+        if not self or self.cellEditor is not editor or not self.IsCellEditing():
+            return
+        row, column = self.cellBeingEdited
+        bounds = wx.Rect(*self.GetSubItemRect(row, column, wx.LIST_RECT_LABEL))
+        if not self.GetClientRect().Intersects(bounds):
+            self.FinishCellEdit()
+        elif self.cellEditor.GetRect() != bounds:
+            self.cellEditor.SetSize(bounds)
 
     def _HandleTabKey(self, isShiftDown):
         """
@@ -2108,6 +2121,7 @@ class ObjectListView(wx.ListCtrl):
         if cellBounds is None:
             wx.Bell()
             return
+        defaultBounds = tuple(cellBounds)
 
         # Give the world the chance to veto the edit, or to change its
         # characteristics
@@ -2141,6 +2155,10 @@ class ObjectListView(wx.ListCtrl):
             self.cellEditor.SetValue(evt.cellValue)
             self._ConfigureCellEditor(
                 self.cellEditor, evt.cellBounds, rowIndex, subItemIndex
+            )
+            # Replacing or mutating cellBounds hands geometry ownership to the caller.
+            self._editorFollowsCell = (
+                evt.cellBounds is cellBounds and tuple(evt.cellBounds) == defaultBounds
             )
             self.cellEditor.SetFocus()
 
@@ -2295,6 +2313,7 @@ class ObjectListView(wx.ListCtrl):
         """
         Cleanup after finishing a cell edit operation
         """
+        self._editorFollowsCell = False
         self.SelectObjects(self.selectionBeforeCellEdit)
         if self.cellEditor:
             self.cellEditor.DestroyLater()

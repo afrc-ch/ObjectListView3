@@ -1373,6 +1373,157 @@ class TestCellEditingLifecycle(wtc.WidgetTestCase):
         self.assertFalse(self.objectListView.IsCellEditing())
 
 
+class TestCellEditorResize(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.table = FastObjectListView(
+            self.frame, style=wx.LC_REPORT,
+            cellEditMode=FastObjectListView.CELLEDIT_DOUBLECLICK,
+        )
+        self.table.SetColumns([
+            ColumnDefn("Name", "left", 340, "name", isSpaceFilling=True, minimumWidth=340),
+            ColumnDefn("Group", "left", 140, "group"),
+        ])
+        self.item = NullableItem("First", group="Alpha")
+        self.table.SetObjects([self.item])
+        self.finished = []
+        self.table.Bind(EVT_CELL_EDIT_FINISHED, self.onFinished)
+        self.resize(540, 300)
+
+    def onFinished(self, evt):
+        self.finished.append((evt.subItemIndex, evt.userCancelled))
+        evt.Skip()
+
+    def resize(self, width, height):
+        self.frame.SetClientSize(width, height)
+        self.frame.Layout()
+        wx.Yield()
+
+    def startEdit(self, column=0):
+        self.table.StartCellEdit(0, column)
+        editor = self.table.cellEditor
+        self.assertIsNotNone(editor)
+        return editor
+
+    def assertEditing(self, editor):
+        self.assertEqual(self.finished, [])
+        self.assertIs(self.table.cellEditor, editor)
+        self.assertTrue(self.table.IsCellEditing())
+
+    def testUnchangedSizeKeepsEditorOpen(self):
+        editor = self.startEdit()
+        before = editor.GetRect()
+        self.table.SendSizeEvent()
+        wx.Yield()
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetRect(), before)
+
+    def testHeightChangePreservesEditorBounds(self):
+        editor = self.startEdit()
+        before = editor.GetRect()
+        height = self.table.GetClientSize().height
+        self.resize(540, 400)
+        self.assertGreater(self.table.GetClientSize().height, height)
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetRect(), before)
+
+    def testEditorGrowsWithSpaceFillingColumn(self):
+        editor = self.startEdit()
+        before = editor.GetRect()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertGreater(editor.GetRect().width, before.width)
+        cell = self.table.GetSubItemRect(0, 0, wx.LIST_RECT_LABEL)
+        self.assertEqual(editor.GetRect(), wx.Rect(*cell))
+
+    def testEditorMovesWithPrecedingColumn(self):
+        editor = self.startEdit(1)
+        before = editor.GetRect()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertGreater(editor.GetRect().x, before.x)
+        cell = self.table.GetSubItemRect(0, 1, wx.LIST_RECT_LABEL)
+        self.assertEqual(editor.GetRect(), wx.Rect(*cell))
+
+    def testResizePreservesUncommittedTextAndSelection(self):
+        editor = self.startEdit()
+        editor.SetValue("Edited First")
+        editor.SetSelection(2, 6)
+        caret = editor.GetInsertionPoint()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetValue(), "Edited First")
+        self.assertEqual(editor.GetSelection(), (2, 6))
+        self.assertEqual(editor.GetInsertionPoint(), caret)
+        self.assertEqual(self.item.name, "First")
+
+    def testFinishAfterResizeCommitsOnce(self):
+        editor = self.startEdit()
+        editor.SetValue("Edited First")
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.table.FinishCellEdit()
+        wx.Yield()
+        self.assertEqual(self.finished, [(0, False)])
+        self.assertEqual(self.item.name, "Edited First")
+
+    def testFinishOnlyWhenCellIsFullyObscured(self):
+        editor = self.startEdit(1)
+        editor.SetValue("Beta")
+        # GTK can scroll horizontally when the columns first overflow.
+        self.resize(410, 300)
+        cell = wx.Rect(*self.table.GetSubItemRect(0, 1, wx.LIST_RECT_LABEL))
+        self.resize(cell.x + cell.width // 2, 300)
+        cell = wx.Rect(*self.table.GetSubItemRect(0, 1, wx.LIST_RECT_LABEL))
+        self.assertLess(cell.x, self.table.GetClientSize().width)
+        self.assertGreater(cell.GetRight(), self.table.GetClientRect().GetRight())
+        self.assertEditing(editor)
+        self.resize(cell.x - 40, 300)
+        cell = wx.Rect(*self.table.GetSubItemRect(0, 1, wx.LIST_RECT_LABEL))
+        self.assertGreaterEqual(cell.x, self.table.GetClientSize().width)
+        self.assertFalse(self.table.IsCellEditing())
+        self.assertEqual(self.finished, [(1, False)])
+        self.assertEqual(self.item.group, "Beta")
+
+    def testCustomEditorBoundsSurviveResize(self):
+        def position(evt):
+            evt.SetCellBounds([20, 40, 160, 24])
+            evt.Skip()
+
+        self.table.Bind(EVT_CELL_EDIT_STARTING, position)
+        editor = self.startEdit()
+        before = editor.GetRect()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetRect(), before)
+
+    def testInPlaceCellBoundsMutationSurvivesResize(self):
+        def position(evt):
+            evt.cellBounds[2] += 40
+            evt.Skip()
+
+        self.table.Bind(EVT_CELL_EDIT_STARTING, position)
+        editor = self.startEdit()
+        before = editor.GetRect()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetRect(), before)
+
+    def testApplicationConfiguredEditorKeepsItsBounds(self):
+        def configure(evt):
+            evt.DontConfigureEditor()
+            evt.editor.SetSize(20, 40, 160, 24)
+            evt.Skip()
+
+        self.table.Bind(EVT_CELL_EDIT_STARTING, configure)
+        editor = self.startEdit()
+        before = editor.GetRect()
+        self.resize(640, 300)
+        self.assertEditing(editor)
+        self.assertEqual(editor.GetRect(), before)
+
+
 class TestCellEditorInteractions(wtc.WidgetTestCase):
 
     def setUp(self):
