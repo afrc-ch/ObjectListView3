@@ -1678,6 +1678,40 @@ class TestCellEditorInteractions(wtc.WidgetTestCase):
         self.assertEqual(self.finished, [(0, 3, False)])
         self.assertTrue(hasFocusInWindow(nextEditor))
 
+    def sendKeyToEditor(self, editor, keyCode):
+        evt = wx.KeyEvent(wx.wxEVT_CHAR)
+        evt.KeyCode = keyCode
+        evt.SetEventObject(editor)
+        editor.GetEventHandler().ProcessEvent(evt)
+
+    def testCommitWithEnterReturnsFocusToList(self):
+        editor = self.startEdit(0, wx.TextCtrl)
+        editor.SetValue("Invite guests")
+        self.assertTrue(hasFocusInWindow(editor))
+
+        self.sendKeyToEditor(editor, wx.WXK_RETURN)
+        wx.Yield()
+
+        self.assertFalse(bool(editor))
+        self.assertFalse(self.table.IsCellEditing())
+        self.assertEqual(self.task.title, "Invite guests")
+        self.assertEqual(self.finished, [(0, 0, False)])
+        self.assertTrue(hasFocusInWindow(self.table))
+
+    def testCancelWithEscapeReturnsFocusToList(self):
+        editor = self.startEdit(0, wx.TextCtrl)
+        editor.SetValue("Invite guests")
+        self.assertTrue(hasFocusInWindow(editor))
+
+        self.sendKeyToEditor(editor, wx.WXK_ESCAPE)
+        wx.Yield()
+
+        self.assertFalse(bool(editor))
+        self.assertFalse(self.table.IsCellEditing())
+        self.assertEqual(self.task.title, "Book room")
+        self.assertEqual(self.finished, [(0, 0, True)])
+        self.assertTrue(hasFocusInWindow(self.table))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -271,6 +271,7 @@ class ObjectListView(wx.ListCtrl):
         self.cellEditor = None
         self.cellBeingEdited = None
         self._editorFollowsCell = False
+        self._finishingFromFocusLoss = False
         self.selectionBeforeCellEdit = []
         self.checkStateColumn = None
         self.handleStandardKeys = True
@@ -2252,7 +2253,11 @@ class ObjectListView(wx.ListCtrl):
         # Some control trigger FocusLost events even when they still have focus
         focusWindow = evt.GetWindow()
         if focusWindow is not None and self.cellEditor != focusWindow:
-            self._PossibleFinishCellEdit()
+            self._finishingFromFocusLoss = True
+            try:
+                self._PossibleFinishCellEdit()
+            finally:
+                self._finishingFromFocusLoss = False
 
     def FinishCellEdit(self):
         """
@@ -2313,12 +2318,23 @@ class ObjectListView(wx.ListCtrl):
         """
         Cleanup after finishing a cell edit operation
         """
+        restoreFocus = not self._finishingFromFocusLoss
         self._editorFollowsCell = False
         self.SelectObjects(self.selectionBeforeCellEdit)
-        if self.cellEditor:
-            self.cellEditor.DestroyLater()
-            self.cellEditor = None
+        editor = self.cellEditor
+        self.cellEditor = None
         self.cellBeingEdited = None
+        if editor:
+            editor.Hide()
+            wx.CallAfter(self._DestroyCellEditor, editor, restoreFocus)
+        elif restoreFocus:
+            self.SetFocus()
+
+    def _DestroyCellEditor(self, editor, restoreFocus):
+        if editor:
+            editor.Destroy()
+        if restoreFocus and self and not self.IsCellEditing():
+            self.SetFocus()
 
 
 ########################################################################
