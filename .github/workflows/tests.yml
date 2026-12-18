@@ -27,6 +27,10 @@ jobs:
       - name: Create virtual environment
         run: uv venv --python 3.12
 
+      - name: Install macOS test dependencies
+        if: runner.os == 'macOS'
+        run: uv sync --locked --only-dev
+
       - name: Install Linux runtime dependencies
         if: runner.os == 'Linux'
         run: |
