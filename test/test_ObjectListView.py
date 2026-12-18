@@ -1684,6 +1684,56 @@ class TestCellEditorInteractions(wtc.WidgetTestCase):
         evt.SetEventObject(editor)
         editor.GetEventHandler().ProcessEvent(evt)
 
+    def sendEscapeKey(self, editor):
+        if wx.Platform == "__WXMAC__":
+            import AppKit
+            import objc
+
+            window = objc.objc_object(c_void_p=self.frame.GetHandle()).window()
+            event = AppKit.NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                AppKit.NSEventTypeKeyDown,
+                (0, 0),
+                0,
+                0,
+                window.windowNumber(),
+                None,
+                "\x1b",
+                "\x1b",
+                False,
+                53,
+            )
+            window.sendEvent_(event)
+        else:
+            evt = wx.KeyEvent(wx.wxEVT_KEY_DOWN)
+            evt.KeyCode = wx.WXK_ESCAPE
+            evt.SetEventObject(editor)
+            editor.GetEventHandler().ProcessEvent(evt)
+
+    def testEscapeKeyDownCancelsEdit(self):
+        for column, editorType, newValue in (
+            (0, wx.TextCtrl, "Invite guests"),
+            (1, wx.ComboBox, "Ben"),
+        ):
+            with self.subTest(editor=editorType.__name__):
+                self.finished.clear()
+                field = self.table.columns[column]
+                original = field.GetValue(self.task)
+                editor = self.startEdit(column, editorType)
+                if isinstance(editor, wx.ComboBox):
+                    self.assertTrue(editor.SetStringSelection(newValue))
+                else:
+                    editor.SetValue(newValue)
+                self.assertTrue(hasFocusInWindow(editor))
+
+                self.sendEscapeKey(editor)
+                wx.Yield()
+
+                self.assertFalse(bool(editor))
+                self.assertFalse(self.table.IsCellEditing())
+                self.assertEqual(field.GetValue(self.task), original)
+                self.assertEqual(self.finished, [(0, column, True)])
+                self.assertTrue(hasFocusInWindow(self.table))
+
     def testCommitWithEnterReturnsFocusToList(self):
         editor = self.startEdit(0, wx.TextCtrl)
         editor.SetValue("Invite guests")

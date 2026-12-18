@@ -2214,6 +2214,7 @@ class ObjectListView(wx.ListCtrl):
 
         for window in self._IterEditorWindows(editor):
             window.Bind(wx.EVT_CHAR, self._Editor_OnChar)
+            window.Bind(wx.EVT_KEY_DOWN, self._Editor_OnKeyDown)
             window.Bind(wx.EVT_COMMAND_ENTER, self._Editor_OnChar)
             window.Bind(wx.EVT_KILL_FOCUS, self._Editor_KillFocus)
 
@@ -2270,6 +2271,16 @@ class ObjectListView(wx.ListCtrl):
             evt.Skip()
             return
         self._HandleChar(evt)
+
+    def _Editor_OnKeyDown(self, evt):
+        source = evt.GetEventObject()
+        if source is not None and not self._IsEditorWindow(source):
+            evt.Skip()
+            return
+        if evt.GetKeyCode() in (wx.WXK_ESCAPE, wx.WXK_CANCEL) and self.IsCellEditing():
+            self.CancelCellEdit()
+            return
+        evt.Skip()
 
     def _Editor_KillFocus(self, evt):
         evt.Skip()
