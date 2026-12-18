@@ -871,6 +871,70 @@ class TestFastObjectListViewSorting(wtc.WidgetTestCase):
         self.assertEqual(self.objectListView.GetItemCount(), 0)
         self.assertEqual(self.objectListView.GetFilteredObjects(), [])
 
+    def testSortObjectsWithNoneStrings(self):
+        self.objectListView.SetColumns(
+            [ColumnDefn("Name", "left", 120, "name")]
+        )
+        self.objectListView.SetObjects(
+            [
+                NullableItem("b"),
+                NullableItem(None),
+                NullableItem("A"),
+                NullableItem(None),
+            ]
+        )
+
+        self.objectListView.SortBy(0, ascending=True)
+        self.assertEqual(
+            [
+                self.objectListView.GetObjectAt(i).name
+                for i in range(self.objectListView.GetItemCount())
+            ],
+            [None, None, "A", "b"],
+        )
+
+        self.objectListView.SortBy(0, ascending=False)
+        self.assertEqual(
+            [
+                self.objectListView.GetObjectAt(i).name
+                for i in range(self.objectListView.GetItemCount())
+            ],
+            ["b", "A", None, None],
+        )
+
+    def testSortObjectsWithNoneNumbers(self):
+        self.objectListView.SetColumns(
+            [
+                ColumnDefn("Score", "right", 80, "score"),
+                ColumnDefn("Name", "left", 120, "name"),
+            ]
+        )
+        self.objectListView.SetObjects(
+            [
+                NullableItem("b", 10),
+                NullableItem(None, None),
+                NullableItem("c", 2),
+            ]
+        )
+
+        self.objectListView.SortBy(0, ascending=True)
+        self.assertEqual(
+            [
+                self.objectListView.GetObjectAt(i).score
+                for i in range(self.objectListView.GetItemCount())
+            ],
+            [None, 2, 10],
+        )
+
+        self.objectListView.SortBy(0, ascending=False)
+        self.assertEqual(
+            [
+                self.objectListView.GetObjectAt(i).score
+                for i in range(self.objectListView.GetItemCount())
+            ],
+            [10, 2, None],
+        )
+
     def testUpdateColumnSortIndicatorsRepaints(self):
         header = next(
             (
@@ -956,6 +1020,173 @@ class TestFastObjectListViewSorting(wtc.WidgetTestCase):
             self.objectListView.SetSortColumn(None, resortNow=False)
 
         self.assertEqual(updates, [(0, -1)])
+
+
+class TestGroupListViewNoneKeys(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super(TestGroupListViewNoneKeys, self).setUp()
+
+        panel = wx.Panel(self.frame, -1)
+        self.objectListView = GroupListView(
+            panel, -1, style=wx.LC_REPORT | wx.SUNKEN_BORDER, useExpansionColumn=False
+        )
+        sizerPanel = wx.BoxSizer(wx.VERTICAL)
+        sizerPanel.Add(self.objectListView, 1, wx.ALL | wx.EXPAND, 4)
+        panel.SetSizer(sizerPanel)
+
+        sizerFrame = wx.BoxSizer(wx.VERTICAL)
+        sizerFrame.Add(panel, 1, wx.ALL | wx.EXPAND, 4)
+        self.frame.SetSizer(sizerFrame)
+
+    def testSortGroupsWithNoneKey(self):
+        self.objectListView.SetColumns(
+            [ColumnDefn("Group", "left", 100, "group")]
+        )
+        self.objectListView.SetObjects(
+            [
+                NullableItem("b", group="Beta"),
+                NullableItem("x", group=None),
+                NullableItem("a", group="Alpha"),
+            ]
+        )
+
+        self.objectListView.SortBy(0, ascending=True)
+        self.assertEqual(
+            [g.key for g in self.objectListView.groups],
+            [None, "Alpha", "Beta"],
+        )
+
+        self.objectListView.SortBy(0, ascending=False)
+        self.assertEqual(
+            [g.key for g in self.objectListView.groups],
+            ["Beta", "Alpha", None],
+        )
+
+    def testSortWithinGroupWithNoneSecondaryKey(self):
+        self.objectListView.SetColumns(
+            [
+                ColumnDefn("Name", "left", 120, "name"),
+                ColumnDefn("Group", "left", 100, "group"),
+                ColumnDefn("Score", "right", 80, "score"),
+            ]
+        )
+        self.objectListView.SetAlwaysGroupByColumn(1)
+        self.objectListView.SetObjects(
+            [
+                NullableItem("a", score=2, group="Beta"),
+                NullableItem("b", score=1, group="Beta"),
+                NullableItem(None, score=1, group="Beta"),
+            ]
+        )
+
+        self.objectListView.SortBy(2, ascending=True)
+        self.assertEqual(
+            [obj.name for obj in self.objectListView.GetFilteredObjects()],
+            [None, "b", "a"],
+        )
+
+    def testSortWithinGroupWithNonePrimaryAndSecondaryKeys(self):
+        self.objectListView.SetColumns(
+            [
+                ColumnDefn("Name", "left", 120, "name"),
+                ColumnDefn("Group", "left", 100, "group"),
+                ColumnDefn("Score", "right", 80, "score"),
+            ]
+        )
+        self.objectListView.SetAlwaysGroupByColumn(1)
+        self.objectListView.SetObjects(
+            [
+                NullableItem("b", score=None, group="Beta"),
+                NullableItem("a", score=1, group="Beta"),
+                NullableItem(None, score=None, group="Beta"),
+                NullableItem(None, score=1, group="Beta"),
+                NullableItem("A", score=None, group="Beta"),
+            ]
+        )
+
+        self.objectListView.SortBy(2, ascending=True)
+        self.assertEqual(
+            [
+                (obj.score, obj.name)
+                for obj in self.objectListView.GetFilteredObjects()
+            ],
+            [(None, None), (None, "A"), (None, "b"), (1, None), (1, "a")],
+        )
+
+        self.objectListView.SortBy(2, ascending=False)
+        self.assertEqual(
+            [
+                (obj.score, obj.name)
+                for obj in self.objectListView.GetFilteredObjects()
+            ],
+            [(1, "a"), (1, None), (None, "b"), (None, "A"), (None, None)],
+        )
+
+
+class TestObjectListViewSorting(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.table = ObjectListView(
+            self.frame, style=wx.LC_REPORT | wx.SUNKEN_BORDER
+        )
+        layout = wx.BoxSizer(wx.VERTICAL)
+        layout.Add(self.table, 1, wx.EXPAND)
+        self.frame.SetSizer(layout)
+        self.frame.SetSize(wx.Size(400, 300))
+        self.frame.Layout()
+
+    def testSortObjectsWithNoneStrings(self):
+        self.table.SetColumns([ColumnDefn("Name", "left", 120, "name")])
+        self.table.SetObjects(
+            [
+                NullableItem("z"),
+                NullableItem(None),
+                NullableItem("A"),
+                NullableItem(None),
+            ]
+        )
+
+        self.table.SortBy(0, ascending=True)
+        self.assertEqual(
+            [self.table.GetObjectAt(i).name for i in range(self.table.GetItemCount())],
+            [None, None, "A", "z"],
+        )
+
+        self.table.SortBy(0, ascending=False)
+        self.assertEqual(
+            [self.table.GetObjectAt(i).name for i in range(self.table.GetItemCount())],
+            ["z", "A", None, None],
+        )
+
+    def testSortObjectsWithNoneAndMixedNumbers(self):
+        self.table.SetColumns(
+            [
+                ColumnDefn("Score", "right", 80, "score"),
+                ColumnDefn("Name", "left", 120, "name"),
+            ]
+        )
+        self.table.SetObjects(
+            [
+                NullableItem("a", 10.0),
+                NullableItem("b", None),
+                NullableItem("c", 2),
+                NullableItem("d", 2.5),
+            ]
+        )
+
+        self.table.SortBy(0, ascending=True)
+        self.assertEqual(
+            [self.table.GetObjectAt(i).score for i in range(self.table.GetItemCount())],
+            [None, 2, 2.5, 10.0],
+        )
+
+        self.table.SortBy(0, ascending=False)
+        self.assertEqual(
+            [self.table.GetObjectAt(i).score for i in range(self.table.GetItemCount())],
+            [10.0, 2.5, 2, None],
+        )
 
 
 if __name__ == '__main__':

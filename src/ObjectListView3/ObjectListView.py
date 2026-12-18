@@ -98,7 +98,6 @@ __date__ = "18 June 2008"
 import wx
 import datetime
 import itertools
-import locale
 import operator
 import time
 import unicodedata
@@ -106,6 +105,27 @@ import warnings
 
 from . import CellEditor
 from . import OLVEvent
+
+
+def _sort_by_key(items, get_value, ascending=True):
+    """Sort items in place by get_value(item), placing None first when ascending."""
+    non_none = []
+    none_items = []
+    for item in items:
+        value = get_value(item)
+        if value is None:
+            none_items.append(item)
+        else:
+            if isinstance(value, str):
+                value = value.lower()
+            non_none.append((value, item))
+
+    non_none.sort(key=operator.itemgetter(0), reverse=(not ascending))
+    sorted_non_none = [item for _, item in non_none]
+    if ascending:
+        items[:] = none_items + sorted_non_none
+    else:
+        items[:] = sorted_non_none + none_items
 
 
 class ObjectListView(wx.ListCtrl):
@@ -1890,29 +1910,17 @@ class ObjectListView(wx.ListCtrl):
         if not sortColumn:
             return
 
-        secondarySortColumn = None  # self.GetSecondarySortColumn()
+        indices = list(range(len(self.innerList)))
+        _sort_by_key(
+            indices,
+            lambda i: sortColumn.GetValue(self.innerList[i]),
+            self.sortAscending,
+        )
+        ranks = [0] * len(indices)
+        for rank, index in enumerate(indices):
+            ranks[index] = rank
 
-        def _singleObjectComparer(col, object1, object2):
-            value1 = col.GetValue(object1)
-            value2 = col.GetValue(object2)
-            try:
-                return locale.strcoll(value1.lower(), value2.lower())
-            except Exception:
-                # protect for unorderable types in Py3
-                if type(value1) is type(value2) and value2 is not None:
-                    return (value1 > value2) - (value1 < value2)
-                else:
-                    aS = str(value1)
-                    bS = str(value2)
-                    return (aS > bS) - (aS < bS)
-
-        def _objectComparer(object1, object2):
-            result = _singleObjectComparer(sortColumn, object1, object2)
-            if secondarySortColumn and result == 0:
-                result = _singleObjectComparer(secondarySortColumn, object1, object2)
-            return result
-
-        self.SortListItemsBy(_objectComparer)
+        self.SortItems(lambda key1, key2: ranks[key1] - ranks[key2])
 
     def SortListItemsBy(self, cmpFunc, ascending=None):
         """
@@ -1960,26 +1968,9 @@ class ObjectListView(wx.ListCtrl):
         if evt.IsVetoed() or evt.wasHandled:
             return
 
-        # When sorting large groups, this is called a lot. Make it efficent.
-        # It is more efficient (by about 30%) to try to call lower() and catch the
-        # exception than it is to test for the class
-        def _getSortValue(x):
-            primary = sortColumn.GetValue(x)
-            try:
-                primary = primary.lower()
-            except AttributeError:
-                pass
-            if secondarySortColumn:
-                secondary = secondarySortColumn.GetValue(x)
-                try:
-                    secondary = secondary.lower()
-                except AttributeError:
-                    pass
-                return (primary, secondary)
-            else:
-                return primary
-
-        modelObjects.sort(key=_getSortValue, reverse=(not self.sortAscending))
+        if secondarySortColumn:
+            _sort_by_key(modelObjects, secondarySortColumn.GetValue, self.sortAscending)
+        _sort_by_key(modelObjects, sortColumn.GetValue, self.sortAscending)
 
         # Sorting invalidates our object map
         self.objectToIndexMap = None
@@ -3411,13 +3402,8 @@ class GroupListView(FastObjectListView):
             return
 
         # Sorting event wasn't handled, so we do the default sorting
-        def _getLowerCaseKey(group):
-            try:
-                return group.key.lower()
-            except AttributeError:
-                return group.key
-
-        groups = sorted(groups, key=_getLowerCaseKey, reverse=(not ascending))
+        groups = list(groups)
+        _sort_by_key(groups, operator.attrgetter("key"), ascending)
         # update self.groups which is used e.g. in _SetGroups
         self.groups = groups
 
