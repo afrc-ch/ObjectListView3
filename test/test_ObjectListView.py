@@ -1317,6 +1317,25 @@ class TestCellEditingLifecycle(wtc.WidgetTestCase):
         self.assertGreaterEqual(len(rectsAtFocus), 1)
         self.assertEqual(rectsAtFocus[0], tuple(expectedBounds[0]))
 
+    def testHiddenNewEditorReceivesFocus(self):
+        custom = wx.TextCtrl(
+            self.objectListView, style=wx.TE_PROCESS_ENTER | wx.TE_PROCESS_TAB
+        )
+        custom.Hide()
+
+        def onStarting(evt):
+            evt.SetNewEditor(custom)
+            evt.Skip()
+
+        self.objectListView.Bind(EVT_CELL_EDIT_STARTING, onStarting)
+        self._flushPending()
+        self.objectListView.StartCellEdit(0, 0)
+        self._flushPending()
+
+        self.assertIs(self.objectListView.cellEditor, custom)
+        self.assertTrue(custom.IsShown())
+        self.assertTrue(hasFocusInWindow(custom))
+
     def _startFocusedEdit(self):
         # A pending resize can finish the edit independently of focus changes.
         self._flushPending()

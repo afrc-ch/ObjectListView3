@@ -2173,6 +2173,8 @@ class ObjectListView(wx.ListCtrl):
             self._editorFollowsCell = (
                 evt.cellBounds is cellBounds and tuple(evt.cellBounds) == defaultBounds
             )
+            self.cellEditor.Show()
+            self.cellEditor.Raise()
             self.cellEditor.SetFocus()
 
         # Let the world know the cell editing has started
