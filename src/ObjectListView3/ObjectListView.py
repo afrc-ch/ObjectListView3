@@ -1386,7 +1386,11 @@ class ObjectListView(wx.ListCtrl):
         (rowIndex, flags) = self.HitTest(pt)
 
         # Did the point hit any item?
-        if (flags & wx.LIST_HITTEST_ONITEM) == 0:
+        if (
+            rowIndex < 0
+            or rowIndex >= self.GetItemCount()
+            or (flags & wx.LIST_HITTEST_ONITEM) == 0
+        ):
             return (-1, 0, -1)
 
         # If it did hit an item and we are not in report mode, it must be the

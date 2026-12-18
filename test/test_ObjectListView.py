@@ -694,6 +694,19 @@ class TestObjectListViewWithoutImageList(wtc.WidgetTestCase):
             (0, wx.LIST_HITTEST_ONITEMLABEL, 0),
         )
 
+    def testHitTestSubItemIgnoresNotFoundRowWithOnItemFlag(self):
+        if wx.Platform == "__WXMSW__":
+            self.skipTest("Windows uses native wx.ListCtrl.HitTestSubItem")
+        with unittest.mock.patch.object(
+            self.objectListView,
+            "HitTest",
+            return_value=(wx.NOT_FOUND, wx.LIST_HITTEST_ONITEMLABEL),
+        ):
+            self.assertEqual(
+                self.objectListView.HitTestSubItem(wx.Point(10, 5)),
+                (-1, 0, -1),
+            )
+
     def testGetImageAtWithNamedImage(self):
         self.assertIsNone(self.objectListView.smallImageList)
         col = ColumnDefn(
