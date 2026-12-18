@@ -2,12 +2,52 @@ from . import wtc
 import contextlib
 import unittest
 import unittest.mock
+from types import SimpleNamespace
 import wx
 print(wx.VERSION_STRING)
 import datetime
 import time
 
-from ObjectListView3 import ObjectListView, FastObjectListView, VirtualObjectListView, GroupListView, ColumnDefn, EVT_SORT, Filter
+from ObjectListView3 import (
+    ObjectListView,
+    FastObjectListView,
+    VirtualObjectListView,
+    GroupListView,
+    ColumnDefn,
+    EVT_CELL_EDIT_STARTING,
+    EVT_CELL_EDIT_FINISHED,
+    EVT_SORT,
+    Filter,
+)
+
+from ObjectListView3.CellEditor import BooleanEditor, DateEditor, LongEditor
+
+
+def hasFocusInWindow(target):
+    if wx.Platform != "__WXMAC__":
+        return target.HasFocus()
+
+    import objc
+
+    # FindFocus only searches the application's key window. A background
+    # test frame can still transfer its first responder between controls.
+    view = objc.objc_object(c_void_p=target.GetHandle())
+    window = view.window()
+    if window is None:
+        return False
+    responder = window.firstResponder()
+    # A text field can use the window's shared field editor as first responder,
+    # and composite controls like wx.ListCtrl focus an internal subview.
+    return responder is view or (
+        responder is not None
+        and (
+            (hasattr(view, "currentEditor") and responder is view.currentEditor())
+            or (
+                hasattr(responder, "isDescendantOf_")
+                and responder.isDescendantOf_(view)
+            )
+        )
+    )
 
 
 class Person:
@@ -1187,6 +1227,305 @@ class TestObjectListViewSorting(wtc.WidgetTestCase):
             [self.table.GetObjectAt(i).score for i in range(self.table.GetItemCount())],
             [10.0, 2.5, 2, None],
         )
+
+
+class TestCellEditingLifecycle(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super(TestCellEditingLifecycle, self).setUp()
+
+        panel = wx.Panel(self.frame, -1)
+        self.objectListView = FastObjectListView(
+            panel, -1, style=wx.LC_REPORT | wx.SUNKEN_BORDER
+        )
+        sizerPanel = wx.BoxSizer(wx.VERTICAL)
+        sizerPanel.Add(self.objectListView, 1, wx.ALL | wx.EXPAND, 4)
+        panel.SetSizer(sizerPanel)
+
+        sizerFrame = wx.BoxSizer(wx.VERTICAL)
+        sizerFrame.Add(panel, 1, wx.ALL | wx.EXPAND, 4)
+        self.frame.SetSizer(sizerFrame)
+
+        self.items = [
+            NullableItem("First"),
+            NullableItem("Second"),
+            NullableItem("Third"),
+        ]
+        self.objectListView.SetColumns(
+            [ColumnDefn("Name", "left", 150, "name", isEditable=True)]
+        )
+        self.objectListView.SetObjects(self.items)
+        self.objectListView.cellEditMode = (
+            FastObjectListView.CELLEDIT_DOUBLECLICK
+        )
+        self.frame.SetSize(wx.Size(400, 300))
+        self.frame.Layout()
+
+    def _flushPending(self):
+        self.app.ProcessPendingEvents()
+        wx.CallAfter(self.app.ExitMainLoop)
+        self.app.MainLoop()
+
+    def testStartCellEditWhileEditingFinishesPrevious(self):
+        self.objectListView.StartCellEdit(0, 0)
+        firstEditor = self.objectListView.cellEditor
+        self.assertIsNotNone(firstEditor)
+        firstEditor.SetValue("Edited First")
+
+        self.objectListView.StartCellEdit(1, 0)
+        secondEditor = self.objectListView.cellEditor
+        self.assertIsNotNone(secondEditor)
+        self.assertIsNot(secondEditor, firstEditor)
+        self.assertEqual(self.items[0].name, "Edited First")
+        self.assertEqual(self.objectListView.cellBeingEdited, (1, 0))
+
+        self._flushPending()
+        self.assertTrue(self.objectListView.IsCellEditing())
+
+    def testStartCellEditPositionsEditorBeforeFocus(self):
+        rectsAtFocus = []
+        expectedBounds = []
+
+        def onStarting(evt):
+            expectedBounds.append(evt.cellBounds)
+
+            def onSetFocus(focusEvt):
+                rect = evt.editor.GetRect()
+                rectsAtFocus.append((rect.x, rect.y, rect.width, rect.height))
+                focusEvt.Skip()
+
+            evt.editor.Bind(wx.EVT_SET_FOCUS, onSetFocus)
+            evt.Skip()
+
+        self.objectListView.Bind(EVT_CELL_EDIT_STARTING, onStarting)
+        self.objectListView.StartCellEdit(1, 0)
+        self._flushPending()
+
+        self.assertGreaterEqual(len(rectsAtFocus), 1)
+        self.assertEqual(rectsAtFocus[0], tuple(expectedBounds[0]))
+
+    def _startFocusedEdit(self):
+        # A pending resize can finish the edit independently of focus changes.
+        self._flushPending()
+        self.objectListView.StartCellEdit(0, 0)
+        editor = self.objectListView.cellEditor
+        self._flushPending()
+        self.assertTrue(self.objectListView.IsCellEditing())
+        self.assertIs(self.objectListView.cellEditor, editor)
+        return editor
+
+    def testMovingFocusToAnotherControlCommitsCellEdit(self):
+        panel = self.objectListView.GetParent()
+        other = wx.TextCtrl(panel)
+        panel.GetSizer().Add(other, 0, wx.EXPAND)
+        panel.Layout()
+
+        editor = self._startFocusedEdit()
+        editor.SetValue("Committed")
+        self.assertTrue(hasFocusInWindow(editor))
+
+        other.SetFocus()
+        self._flushPending()
+
+        self.assertFalse(self.objectListView.IsCellEditing())
+        self.assertEqual(self.items[0].name, "Committed")
+
+    def testFocusReturningToSameEditorKeepsEditOpen(self):
+        editor = self._startFocusedEdit()
+        evt = wx.FocusEvent(wx.wxEVT_KILL_FOCUS, editor.GetId())
+        evt.SetWindow(editor)
+        editor.GetEventHandler().ProcessEvent(evt)
+        self._flushPending()
+
+        self.assertTrue(self.objectListView.IsCellEditing())
+        self.assertIs(self.objectListView.cellEditor, editor)
+
+    def testUnknownDestinationKeepsEditOpenWhileEditorHasFocus(self):
+        editor = self._startFocusedEdit()
+        self.assertTrue(hasFocusInWindow(editor))
+        evt = wx.FocusEvent(wx.wxEVT_KILL_FOCUS, editor.GetId())
+        self.assertIsNone(evt.GetWindow())
+        editor.GetEventHandler().ProcessEvent(evt)
+        self._flushPending()
+
+        self.assertTrue(hasFocusInWindow(editor))
+        self.assertTrue(self.objectListView.IsCellEditing())
+        self.assertIs(self.objectListView.cellEditor, editor)
+
+    def testFinishCellEditDestroysEditor(self):
+        self.objectListView.StartCellEdit(0, 0)
+        editor = self.objectListView.cellEditor
+
+        self.objectListView.FinishCellEdit()
+        self._flushPending()
+
+        self.assertFalse(bool(editor))
+        self.assertFalse(self.objectListView.IsCellEditing())
+
+    def testCancelCellEditDestroysEditor(self):
+        self.objectListView.StartCellEdit(0, 0)
+        editor = self.objectListView.cellEditor
+
+        self.objectListView.CancelCellEdit()
+        self._flushPending()
+
+        self.assertFalse(bool(editor))
+        self.assertFalse(self.objectListView.IsCellEditing())
+
+
+class TestCellEditorInteractions(wtc.WidgetTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.table = FastObjectListView(
+            self.frame, style=wx.LC_REPORT,
+            cellEditMode=FastObjectListView.CELLEDIT_DOUBLECLICK,
+        )
+        self.outside = wx.TextCtrl(self.frame)
+        layout = wx.BoxSizer(wx.VERTICAL)
+        layout.Add(self.table, 1, wx.EXPAND)
+        layout.Add(self.outside, 0, wx.EXPAND)
+        self.frame.SetSizer(layout)
+        self.frame.SetSize((800, 300))
+        self.table.SetColumns([
+            ColumnDefn("Title", "left", 140, "title"),
+            ColumnDefn("Owner", "left", 150, "owner", autoCompleteComboBoxCellEditor=True),
+            ColumnDefn("Priority", "right", 100, "priority"),
+            ColumnDefn("Done", "left", 100, "done"),
+            ColumnDefn("Due", "left", 160, "due", cellEditorCreator=lambda olv, row, col: DateEditor(olv)),
+        ])
+        self.task = SimpleNamespace(
+            title="Book room", owner="Alice", priority=1, done=False,
+            due=datetime.date(2026, 1, 31),
+        )
+        other = SimpleNamespace(**vars(self.task))
+        other.owner = "Ben"
+        self.table.SetObjects([self.task, other])
+        self.finished = []
+        self.table.Bind(EVT_CELL_EDIT_FINISHED, self.onFinished)
+        self.frame.Layout()
+        wx.Yield()
+
+    def onFinished(self, evt):
+        self.finished.append((evt.rowIndex, evt.subItemIndex, evt.userCancelled))
+        evt.Skip()
+
+    def startEdit(self, column, editorType):
+        self.table.StartCellEdit(0, column)
+        wx.Yield()
+        editor = self.table.cellEditor
+        self.assertIsInstance(editor, editorType)
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(editor.GetValue(), self.table.columns[column].GetValue(self.task))
+        return editor
+
+    def checkFocusTransfer(self, column, editorType, newValue):
+        field = self.table.columns[column]
+        original = field.GetValue(self.task)
+        editor = self.startEdit(column, editorType)
+        if isinstance(editor, (wx.ComboBox, wx.Choice)):
+            self.assertTrue(editor.SetStringSelection(str(newValue)))
+        elif isinstance(editor, wx.TextCtrl):
+            editor.SelectAll()
+            editor.WriteText(str(newValue))
+        else:
+            editor.SetValue(newValue)
+        wx.Yield()
+        self.assertEqual(editor.GetValue(), newValue)
+        self.assertEqual(field.GetValue(self.task), original)
+        self.assertEqual(self.finished, [])
+        if editor.AcceptsFocus():
+            self.assertTrue(hasFocusInWindow(editor), "Editor did not acquire focus")
+
+        self.outside.SetFocus()
+        wx.Yield()
+
+        self.assertTrue(hasFocusInWindow(self.outside))
+        self.assertFalse(self.table.IsCellEditing())
+        self.assertEqual(self.finished, [(0, column, False)])
+        self.assertIs(type(field.GetValue(self.task)), type(newValue))
+        self.assertEqual(field.GetValue(self.task), newValue)
+
+    def testTextFocusTransfer(self):
+        self.checkFocusTransfer(0, wx.TextCtrl, "Invite guests")
+
+    def testComboBoxFocusTransfer(self):
+        self.checkFocusTransfer(1, wx.ComboBox, "Ben")
+
+    def testIntegerFocusTransfer(self):
+        self.checkFocusTransfer(2, LongEditor, 42)
+
+    def testDateFocusTransfer(self):
+        self.checkFocusTransfer(4, DateEditor, datetime.date(2028, 2, 29))
+
+    def testCancelPreservesModel(self):
+        for column, (editorType, value) in enumerate([
+            (wx.TextCtrl, "Invite guests"),
+            (wx.ComboBox, "Ben"),
+            (LongEditor, 42),
+            (BooleanEditor, True),
+            (DateEditor, datetime.date(2028, 2, 29)),
+        ]):
+            with self.subTest(editor=editorType.__name__):
+                self.finished.clear()
+                field = self.table.columns[column]
+                original = field.GetValue(self.task)
+                editor = self.startEdit(column, editorType)
+                editor.SetValue(value)
+                self.assertEqual(editor.GetValue(), value)
+                self.table.CancelCellEdit()
+                wx.Yield()
+                self.assertFalse(self.table.IsCellEditing())
+                self.assertEqual(self.finished, [(0, column, True)])
+                self.assertEqual(field.GetValue(self.task), original)
+
+    def testDismissComboBoxPopupKeepsEditOpen(self):
+        editor = self.startEdit(1, wx.ComboBox)
+        events = []
+
+        def onOpen(evt):
+            events.append("open")
+            evt.Skip()
+
+        def onClose(evt):
+            events.append("closed")
+            evt.Skip()
+            wx.CallAfter(self.app.ExitMainLoop)
+
+        def dismiss():
+            if editor:
+                editor.Dismiss()
+
+        editor.Bind(wx.EVT_COMBOBOX_DROPDOWN, onOpen)
+        editor.Bind(wx.EVT_COMBOBOX_CLOSEUP, onClose)
+        # Cocoa tracks the popup in a native event loop. Schedule dismissal
+        # before opening it so the test can run without a mouse click.
+        close = wx.CallLater(150, dismiss)
+        timeout = wx.CallLater(1500, self.app.ExitMainLoop)
+        try:
+            wx.CallAfter(editor.Popup)
+            self.app.MainLoop()
+        finally:
+            close.Stop()
+            timeout.Stop()
+            if "closed" not in events:
+                dismiss()
+        self.assertEqual(events, ["open", "closed"])
+        self.assertEqual(self.finished, [])
+        self.assertIs(self.table.cellEditor, editor)
+        self.assertTrue(self.table.IsCellEditing())
+        self.assertEqual(editor.GetValue(), "Alice")
+
+    def testSwitchFromBooleanChoiceToInteger(self):
+        editor = self.startEdit(3, BooleanEditor)
+        self.assertTrue(editor.SetStringSelection("True"))
+        wx.Yield()
+        self.assertFalse(self.task.done)
+        self.assertEqual(self.finished, [])
+        nextEditor = self.startEdit(2, LongEditor)
+        self.assertIs(self.task.done, True)
+        self.assertEqual(self.finished, [(0, 3, False)])
+        self.assertTrue(hasFocusInWindow(nextEditor))
 
 
 if __name__ == '__main__':

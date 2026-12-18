@@ -2094,6 +2094,8 @@ class ObjectListView(wx.ListCtrl):
         Begin an edit operation on the given cell.
         """
 
+        self._PossibleFinishCellEdit()
+
         # Collect the information we need for the StartingEditEvent
         modelObject = self.GetObjectAt(rowIndex)
         cellValue = self.GetValueAt(modelObject, subItemIndex)
@@ -2136,11 +2138,11 @@ class ObjectListView(wx.ListCtrl):
 
         # If the event handler hasn't already configured the editor, do it now.
         if evt.shouldConfigureEditor:
-            self.cellEditor.SetFocus()
             self.cellEditor.SetValue(evt.cellValue)
             self._ConfigureCellEditor(
                 self.cellEditor, evt.cellBounds, rowIndex, subItemIndex
             )
+            self.cellEditor.SetFocus()
 
         # Let the world know the cell editing has started
         evt = OLVEvent.CellEditStartedEvent(
@@ -2230,9 +2232,8 @@ class ObjectListView(wx.ListCtrl):
         evt.Skip()
 
         # Some control trigger FocusLost events even when they still have focus
-        focusWindow = wx.Window.FindFocus()
-        # if focusWindow is not None and self.cellEditor != focusWindow:
-        if self.cellEditor != focusWindow:
+        focusWindow = evt.GetWindow()
+        if focusWindow is not None and self.cellEditor != focusWindow:
             self._PossibleFinishCellEdit()
 
     def FinishCellEdit(self):
@@ -2296,10 +2297,9 @@ class ObjectListView(wx.ListCtrl):
         """
         self.SelectObjects(self.selectionBeforeCellEdit)
         if self.cellEditor:
-            self.cellEditor.Hide()
+            self.cellEditor.DestroyLater()
             self.cellEditor = None
         self.cellBeingEdited = None
-        self.SetFocus()
 
 
 ########################################################################
